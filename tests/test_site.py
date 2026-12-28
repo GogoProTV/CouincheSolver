@@ -42,6 +42,14 @@ def ouvrir(mode="ensemble"):
     return t, h, t.demande("GET", "etat", {}, {}, h)["cle_invite"]
 
 
+def voir(t, cle, vu={}):
+    """Comme la page : on redemande des nouvelles en disant ce qu'on a déjà vu."""
+    x = t.demande("GET", "etat", {"v": vu.get(cle, ("",))[0]}, {}, cle)
+    if not x.get("pareil"):
+        vu[cle] = x["marque"], x
+    return vu[cle][1]
+
+
 def visibles(x):
     r = {c for m in x["mains"].values() for c in m} | {c for _, c in x["table"] + x["dernier"]}
     for a in x["ranges"].values():
@@ -55,7 +63,7 @@ def jouer_donne(t, h, i, controle=lambda q, x: None):
     for _ in range(400):
         for q in (h, i):
             S._lues.clear() if r.random() < .5 else None  # comme si une autre machine répondait
-            x = json.loads(json.dumps(t.demande("GET", "etat", {}, {}, q)))
+            x = json.loads(json.dumps(voir(t, q)))
             controle(q, x)
             if x["phase"] == "finie":
                 return x
@@ -109,8 +117,10 @@ def test_liens_et_droits():
 
 def test_deux_coups_en_meme_temps():
     t, h, i = ouvrir("seul")
-    while not (x := t.demande("GET", "etat", {}, {}, h))["actions"]:
-        pass
+    for _ in range(50):
+        x = voir(t, h)
+        if x["actions"]:
+            break
     r = []
 
     def coup():
@@ -121,3 +131,20 @@ def test_deux_coups_en_meme_temps():
     f = [threading.Thread(target=coup) for _ in range(8)]
     [a.start() for a in f], [a.join() for a in f]
     assert len(r) == 1
+
+
+def test_sa_carte_revient_tout_de_suite():
+    """Jouer rend la table avec le coup, sans faire attendre l'agent suivant ; et une machine en retard s'en sort."""
+    t, h, i = ouvrir("seul")
+    for _ in range(50):
+        x = voir(t, h)
+        if x["actions"]:
+            break
+    vieux = dict(S._lues)
+    y = t.demande("POST", "jouer", {}, {"place": 0, "action": 0, "coup": x["coup"]}, h)
+    assert y["coup"] == x["coup"] + 1 and y["annonces"][-1][:2] == [0, 0] and y["agent_reflechit"]
+    S._lues.update(vieux)  # une autre machine, qui n'a pas vu ce coup
+    with pytest.raises(Refus):
+        t.demande("POST", "jouer", {}, {"place": 0, "action": 0, "coup": x["coup"]}, h)
+    S._lues.update(vieux)
+    assert t.demande("POST", "regler", {}, {"vitesse": "rapide"}, h)["coup"] == y["coup"]

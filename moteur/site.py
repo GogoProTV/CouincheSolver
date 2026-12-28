@@ -22,6 +22,7 @@ SALLE_VALIDE = re.compile(r"[A-Za-z0-9_-]{8,20}")
 AGENTS = Agents()
 _lues: dict = {}  # dernières parties lues par cette machine : (version, contenu)
 _vus: dict = {}
+_presents: dict = {}
 
 
 class Erreur(Exception):
@@ -117,51 +118,74 @@ class Site:
         return {"cle": f"{nom}.{cles[HOTE]}"}
 
     def agir(self, nom, cle, r, d):
-        for essai in range(3):
-            x = self._lire(nom, None if essai == 0 else self.base()("GET", f"coinche:{nom}:v"))
-            qui, avant = self._qui(x, cle), x["partie"]["version"]
-            if r in ("nouvelle", "regler", "lien") and qui != HOTE:
-                raise Erreur(403, "Seul l'hôte peut faire ça.")
-            s, cles = Salle.importer(AGENTS, x["partie"]), dict(x["cles"])
-            s.a_l_agent()  # oublie les coinches à la volée proposées aux humains
-            if r == "jouer":
-                s.jouer(qui, d["place"], d["action"], d["coup"])
-            elif r == "coincher":
-                s.coincher(qui, d["place"], d["coup"])
-            elif r == "suivante":
-                s.suivante(qui)
-            elif r == "nouvelle":
-                s.nouvelle(d)
-            elif r == "regler":
-                s.regler(d)
-            else:
-                cles[INVITE] = secrets.token_urlsafe(18)
+        """Fait ce que demande un joueur, et lui rend tout de suite la nouvelle table."""
+        # Cette machine connaît souvent déjà la partie : on essaie sans la relire. Si elle a changé, on relit.
+        memoire = nom in _lues
+        for essai in range(4):
+            x = self._lire(nom, _lues[nom][0] if memoire and nom in _lues else None)
+            try:
+                qui, avant = self._qui(x, cle), x["partie"]["version"]
+                s, cles = Salle.importer(AGENTS, x["partie"]), dict(x["cles"])
+                self._faire(s, cles, qui, r, d)
+            except (Refus, Erreur):
+                if memoire:  # peut-être refusé à cause d'une partie dépassée
+                    memoire = False
+                    continue
+                raise
             if self._ranger(nom, s, avant, cles):
-                return {"ok": True}
+                return self._vue(nom, s, qui, cles)
+            memoire = False
         raise Refus("La table a changé entre-temps. Réessaie.")
+
+    @staticmethod
+    def _faire(s, cles, qui, r, d):
+        if r in ("nouvelle", "regler", "lien") and qui != HOTE:
+            raise Erreur(403, "Seul l'hôte peut faire ça.")
+        s.a_l_agent()  # oublie les coinches à la volée proposées aux humains
+        if r == "jouer":
+            s.jouer(qui, d["place"], d["action"], d["coup"])
+        elif r == "coincher":
+            s.coincher(qui, d["place"], d["coup"])
+        elif r == "suivante":
+            s.suivante(qui)
+        elif r == "nouvelle":
+            s.nouvelle(d)
+        elif r == "regler":
+            s.regler(d)
+        else:
+            cles[INVITE] = secrets.token_urlsafe(18)
+
+    @staticmethod
+    def _marque(nom, s):
+        p = _presents.get(nom, {})
+        return f"{s.version}.{'h' if p.get(HOTE) else ''}{'i' if p.get(INVITE) else ''}"
+
+    def _vue(self, nom, s, qui, cles):
+        attend = s.a_l_agent()
+        s.presents = {HOTE: False, INVITE: False, **_presents.get(nom, {}), qui: True}
+        e = {**s.etat(qui), "marque": self._marque(nom, s), "agent_reflechit": bool(attend)}
+        if qui == HOTE:
+            e["cle_invite"], e["agents"] = f"{nom}.{cles[INVITE]}", AGENTS.noms()
+        return e
 
     def etat(self, nom, cle, vu):
         redis, k = self.base(), f"coinche:{nom}"
         version, ph, pi = redis("MGET", k + ":v", k + ":p" + HOTE, k + ":p" + INVITE)
-        x = self._lire(nom, version or None) if version else self._lire(nom)
+        x = self._lire(nom, version)
         qui = self._qui(x, cle)
         if time.time() - _vus.get((nom, qui), 0) > PRESENCE / 3 or (ph if qui == HOTE else pi) is None:
             redis("SET", f"{k}:p{qui}", 1, "EX", PRESENCE)
             _vus[nom, qui] = time.time()
-        presents = {HOTE: ph is not None or qui == HOTE, INVITE: pi is not None or qui == INVITE}
+        if len(_presents) > 50:
+            _presents.clear()
+        _presents[nom] = {HOTE: ph is not None or qui == HOTE, INVITE: pi is not None or qui == INVITE}
         s = Salle.importer(AGENTS, x["partie"])
-        attend = s.a_l_agent()
-        if attend and self._agent(nom, s, x):
-            x = {"partie": s.exporter(), "cles": x["cles"]}
-            attend = s.a_l_agent()
-        marque = f"{s.version}{'h' if presents[HOTE] else ''}{'i' if presents[INVITE] else ''}"
-        if marque == vu:
-            return {"pareil": True, "agent": bool(attend)}
-        s.presents = presents
-        e = {**s.etat(qui), "marque": marque, "agent_reflechit": bool(attend)}
-        if qui == HOTE:
-            e["cle_invite"], e["agents"] = f"{nom}.{x['cles'][INVITE]}", AGENTS.noms()
-        return e
+        # L'agent ne réfléchit que si ce joueur a déjà tout vu : sinon on lui montre d'abord la table.
+        if self._marque(nom, s) == vu:
+            if not s.a_l_agent() or not self._agent(nom, s, x):
+                if self._marque(nom, s) == vu:
+                    return {"pareil": True, "agent": bool(s.a_l_agent())}
+        return self._vue(nom, s, qui, x["cles"])
 
     def _agent(self, nom, s: Salle, x) -> bool:
         """Fait jouer l'agent dont c'est le tour, si personne ne s'en occupe déjà. -> la partie a-t-elle changé ?"""

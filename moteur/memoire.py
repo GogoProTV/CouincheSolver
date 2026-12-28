@@ -2,11 +2,12 @@
 lui-même, car chaque demande peut arriver sur une machine différente."""
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import threading
 import time
-import urllib.request
+from urllib.parse import urlsplit
 
 
 class Absente(Exception):
@@ -20,12 +21,29 @@ class Redis:
         self.cle = e.get("KV_REST_API_TOKEN") or e.get("UPSTASH_REDIS_REST_TOKEN")
         if not self.url or not self.cle:
             raise Absente
+        self.fil = threading.local()
 
     def __call__(self, *commande):
-        r = urllib.request.Request(self.url, json.dumps([str(c) for c in commande]).encode(),
-                                   {"Authorization": f"Bearer {self.cle}", "Content-Type": "application/json"})
-        with urllib.request.urlopen(r, timeout=10) as f:
-            return json.load(f)["result"]
+        corps, u = json.dumps([str(c) for c in commande]).encode(), urlsplit(self.url)
+        for essai in range(2):  # la connexion reste ouverte d'une commande à l'autre : bien plus rapide
+            c, neuve = getattr(self.fil, "c", None), False
+            if c is None:
+                c, neuve = (http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection)(u.netloc, timeout=10), True
+            self.fil.c = None
+            try:
+                c.request("POST", u.path or "/", corps, {"Authorization": f"Bearer {self.cle}", "Content-Type": "application/json"})
+                r = c.getresponse()
+                x = json.loads(r.read())
+            except (OSError, http.client.HTTPException, ValueError) as e:
+                c.close()
+                if neuve or essai:
+                    raise OSError("base de données injoignable") from e
+                continue  # la connexion gardée s'était fermée. Au pire la commande passe deux fois : sans danger ici
+            if r.status != 200 or "error" in x:
+                c.close()
+                raise OSError(f"base de données : {x.get('error', r.status)}")
+            self.fil.c = c
+            return x["result"]
 
 
 class Locale:

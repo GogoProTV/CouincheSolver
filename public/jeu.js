@@ -15,18 +15,29 @@ async function demande(u,corps){
   return d}
 function erreur(m){$('erreur').hidden=!m;$('erreur').textContent=m||''}
 // On demande des nouvelles souvent quand un agent réfléchit, moins quand on attend un humain.
-let reveil=null;const dormir=ms=>new Promise(f=>{const m=setTimeout(f,ms);reveil=()=>{clearTimeout(m);f()}});
+let reveil=null,vu='',calme=0;const dormir=ms=>new Promise(f=>{const m=setTimeout(f,ms);reveil=()=>{clearTimeout(m);f()}});
+const secoue=()=>{calme=0;if(reveil)reveil()};
+// Une réponse partie avant la dernière reçue arrive parfois après : on l'ignore.
+function recevoir(d){
+  if(E&&d.version<E.version)return false;
+  E=d;vu=d.marque;calme=0;$('accueil').hidden=true;document.querySelector('main').hidden=false;if(d.qui==='hote')garde.ecrire('coinche-partie',CLE);
+  if(!revue)dessiner();reglages();return true}
 async function suivre(){
-  let v='',calme=0;
   for(;;){
-    try{const d=await demande('etat&v='+v);erreur('');
-      if(d.pareil){calme++;await dormir(document.hidden?6000:d.agent?500:calme<40?1200:calme<200?2500:6000)}
-      else{calme=0;v=d.marque;E=d;$('accueil').hidden=true;document.querySelector('main').hidden=false;if(d.qui==='hote')garde.ecrire('coinche-partie',CLE);if(!revue)dessiner();reglages();if(!d.agent_reflechit)await dormir(document.hidden?4000:900)}}
-    catch(e){erreur(e.message);if(e.code===403||e.code===413)return;v='';await dormir(3000)}}}
-addEventListener('visibilitychange',()=>{if(!document.hidden&&reveil)reveil()});
-async function agir(u,corps){
-  if(envoi)return;envoi=true;
-  try{await demande(u,corps);erreur('');if(reveil)reveil()}catch(e){erreur(e.message)}finally{envoi=false}}
+    if(envoi){await dormir(100);continue}
+    try{const d=await demande('etat&v='+vu);erreur('');
+      if(envoi)continue; // un coup est parti entre-temps : sa réponse sera plus récente
+      if(d.pareil){calme++;await dormir(document.hidden?6000:d.agent?400:calme<60?700:calme<200?2000:5000)}
+      else if(recevoir(d)&&!d.agent_reflechit)await dormir(document.hidden?4000:500)}
+    catch(e){erreur(e.message);if(e.code===403||e.code===413)return;vu='';await dormir(3000)}}}
+addEventListener('visibilitychange',()=>{if(!document.hidden)secoue()});
+// `montrer` change la table tout de suite, sans attendre le serveur. S'il refuse, on remet la vraie table.
+async function agir(u,corps,montrer){
+  if(envoi)return;envoi=true;const avant=E;
+  if(montrer){E={...E,actions:{},coinche:[]};montrer(E);dessiner()}
+  try{const d=await demande(u,corps);erreur('');recevoir(d)}catch(e){erreur(e.message);if(montrer){E=avant;vu='';dessiner()}}finally{envoi=false;secoue()}}
+const jouerCarte=(s,x)=>e=>{e.table=[...(e.table.length===4?[]:e.table),[s,x]];e.mains={...e.mains,[s]:e.mains[s].filter(c=>c!==x)};e.tour=e.table.length===4?null:(s+1)%4;e.maitre=null};
+const dire=(s,a)=>e=>{e.annonces=[...e.annonces,[s,a,s!==e.tour]];if(s===e.tour)e.tour=(s+1)%4};
 
 /* ---------- le tapis : chaque carte garde le même élément, seule la carte jouée bouge */
 const T=$('tapis'),FACES=[...Array(32).keys()].map(c=>{const e=dessinCarte(c);e.hidden=true;e.onclick=()=>poserCarte(c);e.onkeydown=k=>{if(k.key==='Enter'||k.key===' '){k.preventDefault();poserCarte(c)}};T.append(e);return e});
@@ -75,9 +86,9 @@ const centreY=m=>m.petit?m.H*.42:m.H*.47;
 function infos(X){
   if(revue)return X.phase==='encheres'?'Relecture : les annonces.':`Relecture. Points : nous ${X.points[X.places[0]%2]}, eux ${X.points[1-X.places[0]%2]}.`;
   if(X.phase==='encheres'){const n=X.places.includes(X.tour)?'À toi de parler.':`${X.noms[X.tour]} réfléchit.`;return X.contrat?`${n} Il faut quatre passes de suite pour valider ${contratCourt(X.contrat)}.`:n}
-  if(X.phase==='jeu'){const n=X.places.includes(X.tour)?`À toi de jouer${X.places.length>1?` avec ${X.noms[X.tour]}`:''}.`:`${X.noms[X.tour]} réfléchit.`,b=X.places[0]%2;return `${n} Points : nous ${X.points[b]}, eux ${X.points[1-b]}. Plis : ${X.plis[b]} à ${X.plis[1-b]}.`}
+  if(X.phase==='jeu'){const n=X.tour==null?'':X.places.includes(X.tour)?`À toi de jouer${X.places.length>1?` avec ${X.noms[X.tour]}`:''}.`:`${X.noms[X.tour]} réfléchit.`,b=X.places[0]%2;return `${n} Points : nous ${X.points[b]}, eux ${X.points[1-b]}. Plis : ${X.plis[b]} à ${X.plis[1-b]}.`}
   return ''}
-function poserCarte(x){if(revue||!E)return;for(const s in E.actions)if(E.phase==='jeu'&&E.actions[s].includes(x))agir('jouer',{place:+s,action:x,coup:E.coup})}
+function poserCarte(x){if(revue||!E)return;for(const s in E.actions)if(E.phase==='jeu'&&E.actions[s].includes(x)){agir('jouer',{place:+s,action:x,coup:E.coup},jouerCarte(+s,x));return}}
 
 /* ---------- annoncer */
 function parler(X,m){
@@ -86,16 +97,16 @@ function parler(X,m){
   z.hidden=false;const k=X.coup+'/'+s;if(z.dataset.k!==k){valeur=null;z.dataset.k=k}
   z.replaceChildren();
   const plusieurs=X.places.length>1,coinche=X.contrat&&X.contrat[3]===2?'Surcoincher':'Coincher';
-  if(s==null){coin.slice(0,1).forEach(p=>{const b=el('button','alerte',coinche);b.onclick=()=>agir('coincher',{place:p,coup:X.coup});z.append(b)});return}
+  if(s==null){coin.slice(0,1).forEach(p=>{const b=el('button','alerte',coinche);b.onclick=()=>agir('coincher',{place:p,coup:X.coup},dire(p,X.contrat[3]));z.append(b)});return}
   const A=X.actions[s],niveaux=[...new Set(A.filter(a=>a>2).map(a=>(a-3)/6|0))];
   if(plusieurs)z.append(el('p','petit',`Tu parles pour ${X.noms[s]}`));
   if(niveaux.length){
     if(!niveaux.includes(valeur))valeur=niveaux[0];
     const v=el('div','rang');niveaux.forEach(n=>{const b=el('button','',nomV(n===9?250:80+10*n));b.setAttribute('aria-pressed',n===valeur);b.onclick=()=>{valeur=n;parler(X,m)};v.append(b)});
     const w=el('div','rang');[0,1,3,2,4,5].forEach(a=>{const b=el('button','couleur'+(rouge(a)?' r':''),ATOUTS[a]);b.setAttribute('aria-pressed',a===couleur);b.setAttribute('aria-label',nomAt(a));b.onclick=()=>{couleur=a;parler(X,m)};w.append(b)});z.append(v,w)}
-  const f=el('div','rang'),jouer=a=>agir('jouer',{place:s,action:a,coup:X.coup});
+  const f=el('div','rang'),jouer=a=>agir('jouer',{place:s,action:a,coup:X.coup},dire(s,a));
   const p=el('button','','Passer');p.onclick=()=>jouer(0);f.append(p);
-  if(A.includes(1)||A.includes(2)){const b=el('button','alerte',coinche);b.onclick=()=>agir('coincher',{place:s,coup:X.coup});f.append(b)}
+  if(A.includes(1)||A.includes(2)){const b=el('button','alerte',coinche);b.onclick=()=>agir('coincher',{place:s,coup:X.coup},dire(s,X.contrat[3]));f.append(b)}
   if(niveaux.length){const b=el('button','fort',couleur==null?'Choisis une couleur':`Annoncer ${nomV(valeur===9?250:80+10*valeur)} ${ATOUTS[couleur]}`);b.disabled=couleur==null;b.onclick=()=>jouer(3+6*valeur+couleur);f.append(b)}
   z.append(f)}
 

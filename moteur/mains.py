@@ -12,8 +12,8 @@ l'adversaire. Aucune convention n'est écrite : elles naissent parce que le devi
 from __future__ import annotations
 
 import numpy as np
-from numba import njit
 
+from .calcul import placer
 from .canon import coder
 from .reseau import douce, entrees
 from .cartes import BATTENT, liste
@@ -22,58 +22,6 @@ from .donne import FINIE, JEU, Donne
 TOURS = 5  # nombre de fois où le devin révise pendant qu'on place les cartes
 PLANCHER = 0.002  # le devin peut se tromper : rien de possible n'est jamais tout à fait écarté
 ADVERSAIRES = 0.5  # ce que coûte de renseigner un adversaire, comparé à renseigner son partenaire
-
-
-@njit(cache=False)
-def _placer(P, reste, places, u):
-    """Pour chaque ligne, tire où vont toutes les cartes restantes, selon P et le nombre de places de chacun.
-    P : (n, 3, 32) ; reste : (n, 32) ; places : (n, 3) ; u : (n, 32) hasard. -> (n, 32) joueur, ou -1."""
-    qui = np.full(reste.shape, -1, np.int64)
-    Z = np.zeros((25, 9, 9))
-    cartes = np.zeros(32, np.int64)
-    for k in range(len(P)):
-        N = 0
-        for c in range(32):
-            if reste[k, c]:
-                cartes[N] = c
-                N += 1
-        A, B = places[k, 0], places[k, 1]
-        # Z[i, a, b] : poids de toutes les façons de placer les cartes i.. quand il reste a et b places
-        for a in range(A + 1):
-            for b in range(B + 1):
-                Z[N, a, b] = 0.0
-        Z[N, 0, 0] = 1.0
-        for i in range(N - 1, -1, -1):
-            c = cartes[i]
-            for a in range(A + 1):
-                for b in range(B + 1):
-                    z = 0.0
-                    d = N - i - a - b
-                    if d >= 0:
-                        if a:
-                            z += P[k, 0, c] * Z[i + 1, a - 1, b]
-                        if b:
-                            z += P[k, 1, c] * Z[i + 1, a, b - 1]
-                        if d:
-                            z += P[k, 2, c] * Z[i + 1, a, b]
-                    Z[i, a, b] = z
-        if Z[0, A, B] <= 0:
-            return qui, False
-        a, b = A, B
-        for i in range(N):
-            c = cartes[i]
-            x = u[k, c] * Z[i, a, b]
-            q0 = P[k, 0, c] * Z[i + 1, a - 1, b] if a else 0.0
-            q1 = P[k, 1, c] * Z[i + 1, a, b - 1] if b else 0.0
-            if a and (x < q0 or (q1 <= 0 and N - i - a - b <= 0)):
-                qui[k, c] = 0
-                a -= 1
-            elif b and (x < q0 + q1 or N - i - a - b <= 0):
-                qui[k, c] = 1
-                b -= 1
-            else:
-                qui[k, c] = 2
-    return qui, True
 
 
 def imaginer(modele, obs, perms, x, nombres, hasard, croy=None, tours=TOURS) -> list[np.ndarray]:
@@ -89,7 +37,6 @@ def imaginer(modele, obs, perms, x, nombres, hasard, croy=None, tours=TOURS) -> 
             joues[i, (j - o.joueur) % 4] += 1
     places = (8 - joues[:, 1:])[ligne]
     qui = np.full(reste.shape, -1, np.int64)
-    lignes = np.arange(len(X))[:, None]
     for tour in range(tours, 0, -1):
         if not reste.any():
             break
@@ -100,7 +47,7 @@ def imaginer(modele, obs, perms, x, nombres, hasard, croy=None, tours=TOURS) -> 
             Y[:, 288:384] = possible.reshape(-1, 96).astype(np.float32)
             q = modele.deviner(Y)
         P = np.maximum(douce(q).astype(np.float64), PLANCHER) * possible
-        tire, ok = _placer(P, reste, places, hasard.random(reste.shape))
+        tire, ok = placer(P, reste, places, hasard.random(reste.shape))
         if not ok:
             raise ValueError("Aucune répartition ne va avec ce qui a été joué.")
         # On ne garde que quelques cartes, au hasard ; le devin reverra les autres.
@@ -174,7 +121,3 @@ def renseigner(modele, demandes) -> list[dict[int, float]]:
     for v, (n, c, place, cache, poids) in zip(l, ou):
         r[n][c] += poids * float(v[place, cache].sum()) / len(demandes[n][2])
     return r
-
-
-def preparer() -> None:
-    _placer(np.ones((1, 3, 32)), np.zeros((1, 32), np.bool_), np.zeros((1, 3), np.int64), np.zeros((1, 32)))

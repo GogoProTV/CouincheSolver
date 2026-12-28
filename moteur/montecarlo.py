@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import calcul, mains
+from . import calcul
 from .cartes import BATTENT, R9, RD, RV, SUPERIEURES
 from .donne import atout_annonce
 from .regles import CAPOT, POINTS
@@ -134,9 +134,3 @@ def mains_plausibles(o, H: np.ndarray) -> list[dict]:
                                  if s < 4 and not vues >> 8 * s & (1 << RV | 1 << R9)},
                   "exemples": [[k for k in range(32) if x >> k & 1] for x in meilleures]})
     return r
-
-
-def preparer() -> None:
-    """Compile les calculs, pour que la première carte ne se fasse pas attendre."""
-    calcul.preparer()
-    mains.preparer()
