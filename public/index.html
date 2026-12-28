@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Coinche</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"></head><body>
+<header>
+  <h1>Coinche</h1><p id="presence" class="doux"></p>
+  <button id="ouvrir-reglages" class="pousse" aria-expanded="false" aria-controls="reglages" hidden>Partie et invitation</button>
+</header>
+<p id="erreur" class="erreur" role="alert" hidden></p>
+<section id="accueil" class="panneau accueil" hidden>
+  <h2>Jouer à la coinche avec un ami</h2>
+  <p>Crée une partie, puis envoie le lien à ton ami. Vous jouez chacun sur votre appareil, sans rien installer.</p>
+  <form id="creer"><div class="cote-a-cote"><label>Mon nom<input name="hote" maxlength="16" required autocomplete="off"></label><label>Nom de mon ami<input name="invite" maxlength="16" required autocomplete="off"></label></div>
+    <label>Qui joue<select name="mode">
+      <option value="ensemble">Nous deux en équipe contre les 2 agents</option>
+      <option value="face-a-face">L'un contre l'autre, chacun avec un agent</option>
+      <option value="deux-mains">Moi seul avec les deux jeux, contre les 2 agents</option>
+      <option value="seul">Moi avec un agent, contre 2 agents</option></select></label>
+    <button class="fort">Créer la partie</button></form>
+  <p id="reprendre" hidden><a id="lien-reprendre">Reprendre ma dernière partie</a></p>
+</section>
+<section id="reglages" class="panneau large" hidden>
+  <div><h2>Inviter</h2><div id="invitation"></div></div>
+  <form id="formulaire"><h2>Partie</h2>
+    <label>Qui joue<select id="mode">
+      <option value="ensemble">Nous deux en équipe contre les 2 agents</option>
+      <option value="deux-mains">Moi seul avec les deux jeux, contre les 2 agents</option>
+      <option value="face-a-face">L'un contre l'autre, chacun avec un agent</option>
+      <option value="seul">Moi avec un agent, contre 2 agents</option></select></label>
+    <div class="cote-a-cote"><label>Mon nom<input id="nom-hote" maxlength="16"></label><label>Nom de l'invité<input id="nom-invite" maxlength="16"></label></div>
+    <label>Agent qui joue avec nous et contre nous<select id="agent"></select></label>
+    <label>Réflexions des agents<select id="reflexions">
+      <option value="prudent">En direct, sur nos propres cartes (ne dévoile rien)</option>
+      <option value="tout">En direct, tout montrer (dévoile leur jeu)</option>
+      <option value="fin">Seulement après la donne</option></select></label>
+    <label>Vitesse des agents<select id="vitesse"><option value="lente">Lente</option><option value="normale">Normale</option><option value="rapide">Rapide</option></select></label>
+    <div class="bouts"><button type="submit">Enregistrer</button><button type="button" id="nouvelle" class="fort">Nouvelle partie en 2000</button></div>
+    <p class="doux petit">« Qui joue » change à la prochaine nouvelle partie. Le reste s'applique tout de suite.</p>
+  </form>
+</section>
+<main hidden>
+  <section class="tapis" id="tapis" aria-label="Table de jeu">
+    <div id="parler" class="parler" hidden></div>
+    <div id="fin" class="fin" hidden></div>
+  </section>
+  <aside>
+    <section class="ardoise"><table id="ardoise"></table></section>
+    <section class="panneau"><h2>Annonces</h2><div id="annonces" class="annonces"></div><p id="info" class="doux petit"></p></section>
+    <section class="panneau" id="pensees" hidden><h2 id="pensees-titre">Ce que pensent les agents</h2><div id="pensees-corps"></div></section>
+  </aside>
+</main>
+<section id="revue" class="revue" hidden aria-label="Revoir la donne">
+  <button id="premier" aria-label="Début">⏮</button><button id="recule" aria-label="Étape précédente">◀</button>
+  <input type="range" id="curseur" min="0" aria-label="Étape"><button id="avance" aria-label="Étape suivante">▶</button>
+  <span id="etape" class="petit"></span><button id="quitter" class="fort">Revenir à la partie</button></section>
+<script src="/cartes.js"></script><script src="/jeu.js"></script></body></html>
